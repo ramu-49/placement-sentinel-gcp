@@ -1,0 +1,20 @@
+# Secrets: never commit these
+.env
+*.env
+!.env.example
+client_secret*.json
+token*.json
+*.token
+env.yaml
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

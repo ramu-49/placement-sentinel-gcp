@@ -1,0 +1,15 @@
+# Files NOT uploaded when deploying from source (keeps the image small and secrets out of it)
+.git
+.github/
+.gitignore
+.gcloudignore
+.env
+*.env
+.env.example
+tests/
+docs/
+scripts/
+requirements-dev.txt
+README.md
+__pycache__/
+.pytest_cache/

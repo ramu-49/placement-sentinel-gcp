@@ -1,0 +1,73 @@
+name: Deploy to Cloud Run
+
+# Manual only: Actions > "Deploy to Cloud Run" > Run workflow.
+# Updates the CODE of the existing Cloud Run functions. Their settings, secrets and service
+# account stay as they are. One-time setup: docs/DEPLOY_FROM_GITHUB.md. Until the repository
+# variables below exist, the workflow only prints a notice and stops.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to deploy"
+        type: choice
+        options: [both, push-handler, telegram-webhook]
+        default: both
+
+permissions:
+  contents: read
+  id-token: write   # lets GitHub prove its identity to Google (Workload Identity Federation, no keys)
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
+      PUSH_SERVICE: ${{ vars.PUSH_SERVICE || 'gmail-notification-handler' }}
+      WEBHOOK_SERVICE: ${{ vars.WEBHOOK_SERVICE }}
+      BASE_IMAGE: ${{ vars.BASE_IMAGE || 'python312' }}
+      WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "$PROJECT_ID" ] || [ -z "$WIF_PROVIDER" ] || [ -z "$DEPLOY_SA" ]; then
+            echo "::notice::Deploying from GitHub is not set up yet. See docs/DEPLOY_FROM_GITHUB.md."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ready == 'true'
+
+      - uses: google-github-actions/auth@v2
+        if: steps.config.outputs.ready == 'true'
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        if: steps.config.outputs.ready == 'true'
+
+      - name: Deploy push handler
+        if: steps.config.outputs.ready == 'true' && inputs.target != 'telegram-webhook'
+        run: |
+          gcloud run deploy "$PUSH_SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+            --source . --function gmail_push_handler --base-image "$BASE_IMAGE" --quiet
+
+      - name: Deploy Telegram webhook
+        if: steps.config.outputs.ready == 'true' && inputs.target != 'push-handler' && env.WEBHOOK_SERVICE != ''
+        run: |
+          gcloud run deploy "$WEBHOOK_SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+            --source . --function telegram_webhook --base-image "$BASE_IMAGE" --quiet
